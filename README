@@ -1,0 +1,19 @@
+This is the project plan for a tool called "socialscore".
+
+This is to serve a purposes:
+
+	- Give an image to the app
+	- App extras ID3,MD5,SHA1,2,3
+	- Read EXIF data
+
+Now with this information search the internet:
+	- find pictures with the same person
+	- find the older/younger pictures
+	- find fakes
+
+This could show you what your information looks like.
+
+To enhance we could add a feature to --search --city --state --country --zip -- phone and have criteria a user can search for
+
+Tools audience is: PI,Law enforcement, governments, security
+
