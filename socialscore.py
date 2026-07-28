@@ -15,17 +15,23 @@ from PIL.ExifTags import TAGS
 
 try:
     import cv2
-    import face_recognition
-    import imagehash
-    CV_AVAILABLE = True
 except ImportError:
-    CV_AVAILABLE = False
+    cv2 = None
+
+try:
+    import face_recognition
+except ImportError:
+    face_recognition = None
+
+try:
+    import imagehash
+except ImportError:
+    imagehash = None
 
 try:
     from deepface import DeepFace
-    DEEPFACE_AVAILABLE = True
 except ImportError:
-    DEEPFACE_AVAILABLE = False
+    DeepFace = None
 
 
 def calculate_hashes(image_path: Path) -> Dict[str, str]:
@@ -46,20 +52,20 @@ def calculate_hashes(image_path: Path) -> Dict[str, str]:
 def extract_exif(image_path: Path) -> Dict[str, Any]:
     """Extract EXIF metadata from an image."""
     try:
-        image = Image.open(image_path)
-        exif_data = {}
-        
-        exif = image.getexif()
-        if exif:
-            for tag_id, value in exif.items():
-                tag = TAGS.get(tag_id, tag_id)
-                # Convert bytes to string for JSON serialization
-                if isinstance(value, bytes):
-                    try:
-                        value = value.decode('utf-8', errors='ignore')
-                    except:
-                        value = str(value)
-                exif_data[tag] = value
+        with Image.open(image_path) as image:
+            exif_data = {}
+
+            exif = image.getexif()
+            if exif:
+                for tag_id, value in exif.items():
+                    tag = TAGS.get(tag_id, tag_id)
+                    # Convert bytes to string for JSON serialization
+                    if isinstance(value, bytes):
+                        try:
+                            value = value.decode('utf-8', errors='ignore')
+                        except UnicodeError:
+                            value = str(value)
+                    exif_data[tag] = value
         
         return exif_data
     except Exception as e:
@@ -69,39 +75,39 @@ def extract_exif(image_path: Path) -> Dict[str, Any]:
 def get_image_info(image_path: Path) -> Dict[str, Any]:
     """Get comprehensive information about an image."""
     try:
-        image = Image.open(image_path)
-        return {
-            'format': image.format,
-            'mode': image.mode,
-            'size': {'width': image.width, 'height': image.height},
-            'file_size_bytes': image_path.stat().st_size
-        }
+        with Image.open(image_path) as image:
+            return {
+                'format': image.format,
+                'mode': image.mode,
+                'size': {'width': image.width, 'height': image.height},
+                'file_size_bytes': image_path.stat().st_size
+            }
     except Exception as e:
         return {'error': str(e)}
 
 
 def calculate_perceptual_hashes(image_path: Path) -> Dict[str, str]:
     """Calculate perceptual hashes for image similarity detection."""
-    if not CV_AVAILABLE:
-        return {'error': 'CV libraries not available'}
+    if imagehash is None:
+        return {'error': 'ImageHash is not installed'}
     
     try:
-        image = Image.open(image_path)
-        return {
-            'ahash': str(imagehash.average_hash(image)),
-            'phash': str(imagehash.phash(image)),
-            'dhash': str(imagehash.dhash(image)),
-            'whash': str(imagehash.whash(image)),
-            'colorhash': str(imagehash.colorhash(image))
-        }
+        with Image.open(image_path) as image:
+            return {
+                'ahash': str(imagehash.average_hash(image)),
+                'phash': str(imagehash.phash(image)),
+                'dhash': str(imagehash.dhash(image)),
+                'whash': str(imagehash.whash(image)),
+                'colorhash': str(imagehash.colorhash(image))
+            }
     except Exception as e:
         return {'error': str(e)}
 
 
 def detect_faces(image_path: Path) -> Dict[str, Any]:
     """Detect faces in the image and extract encodings."""
-    if not CV_AVAILABLE:
-        return {'error': 'CV libraries not available'}
+    if face_recognition is None:
+        return {'error': 'face-recognition is not installed'}
     
     try:
         # Load image
@@ -139,8 +145,8 @@ def detect_faces(image_path: Path) -> Dict[str, Any]:
 
 def detect_objects(image_path: Path) -> Dict[str, Any]:
     """Detect objects using OpenCV's pre-trained models."""
-    if not CV_AVAILABLE:
-        return {'error': 'CV libraries not available'}
+    if cv2 is None:
+        return {'error': 'opencv-python is not installed'}
     
     try:
         # Load image with OpenCV
@@ -184,7 +190,7 @@ def detect_objects(image_path: Path) -> Dict[str, Any]:
 
 def analyze_demographics(image_path: Path) -> Dict[str, Any]:
     """Experimental: Analyze age, gender, race, and emotion using DeepFace."""
-    if not DEEPFACE_AVAILABLE:
+    if DeepFace is None:
         return {'error': 'DeepFace not available. Install: pip install deepface tensorflow'}
     
     try:
@@ -260,13 +266,25 @@ def analyze_image(image_path: Path, enable_cv: bool = True, enable_demographics:
         'exif_data': extract_exif(image_path)
     }
     
-    # Add CV features if enabled and available
-    if enable_cv and CV_AVAILABLE:
+    # Each CV feature has independent dependencies. Run every available feature
+    # instead of disabling the whole analysis when one optional package is absent.
+    if enable_cv:
         result['perceptual_hashes'] = calculate_perceptual_hashes(image_path)
         result['face_detection'] = detect_faces(image_path)
         result['cv_analysis'] = detect_objects(image_path)
-    elif enable_cv and not CV_AVAILABLE:
-        result['cv_note'] = 'CV libraries not installed. Run: pip install -r requirements.txt'
+
+        unavailable = []
+        if imagehash is None:
+            unavailable.append('ImageHash')
+        if face_recognition is None:
+            unavailable.append('face-recognition')
+        if cv2 is None:
+            unavailable.append('opencv-python')
+        if unavailable:
+            result['cv_note'] = (
+                f"Some CV features are unavailable ({', '.join(unavailable)}). "
+                "Run: pip install -r requirements.txt"
+            )
     
     # Add experimental demographics analysis
     if enable_demographics:

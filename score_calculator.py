@@ -5,7 +5,7 @@ Calculate reputation scores based on social media presence and behavior
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional, Union
 from datetime import datetime
 from enum import Enum
 
@@ -110,6 +110,37 @@ class SocialScoreCalculator:
         BehaviorType.TAGGED_IN_PHOTO: 0,
         BehaviorType.POST_ACTIVITY: 0,
     }
+
+    @staticmethod
+    def _coerce_datetime(value: Union[datetime, str, None]) -> Optional[datetime]:
+        """Return a datetime for database/ISO values, or None if unavailable."""
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _new_account_penalty(profiles: List[SocialProfile]) -> int:
+        """Calculate the new-account penalty from profiles with known dates."""
+        creation_dates = [
+            parsed
+            for profile in profiles
+            if (parsed := SocialScoreCalculator._coerce_datetime(profile.account_created))
+            is not None
+        ]
+        if not creation_dates:
+            return 0
+
+        ages = []
+        for created_at in creation_dates:
+            now = datetime.now(tz=created_at.tzinfo) if created_at.tzinfo else datetime.now()
+            ages.append(max(0, (now - created_at).days))
+
+        return -20 if sum(ages) / len(ages) < 30 else 0
     
     @staticmethod
     def calculate_score(person: PersonIdentity) -> int:
@@ -143,15 +174,7 @@ class SocialScoreCalculator:
         score += platform_bonus
         
         # Penalty for brand new accounts (possible fake)
-        if person.profiles:
-            avg_age_days = sum(
-                (datetime.now() - p.account_created).days 
-                for p in person.profiles 
-                if p.account_created
-            ) / len(person.profiles)
-            
-            if avg_age_days < 30:
-                score -= 20  # New accounts are suspicious
+        score += SocialScoreCalculator._new_account_penalty(person.profiles)
         
         # Clamp score to 0-1000
         score = max(0, min(1000, score))
@@ -207,12 +230,16 @@ class SocialScoreCalculator:
         # Platform bonuses
         breakdown["platform_bonus"] = min(len(person.profiles) * 5, 50)
         breakdown["verification_bonus"] = sum(1 for p in person.profiles if p.verified) * 10
+        new_account_penalty = SocialScoreCalculator._new_account_penalty(person.profiles)
+        if new_account_penalty:
+            breakdown["penalties"]["new_accounts"] = new_account_penalty
         
         # Calculate total
         total = breakdown["base_score"]
         total += sum(breakdown["behavior_points"].values())
         total += breakdown["platform_bonus"]
         total += breakdown["verification_bonus"]
+        total += sum(breakdown["penalties"].values())
         
         breakdown["total"] = max(0, min(1000, int(total)))
         

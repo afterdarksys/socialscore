@@ -12,12 +12,13 @@ from typing import List, Dict, Any
 
 try:
     import face_recognition
-    from deepface import DeepFace
-    CV_AVAILABLE = True
 except ImportError:
-    print("Error: Required libraries not installed.", file=sys.stderr)
-    print("Run: pip install -r requirements.txt", file=sys.stderr)
-    sys.exit(1)
+    face_recognition = None
+
+try:
+    from deepface import DeepFace
+except ImportError:
+    DeepFace = None
 
 
 def verify_profile(profile_photos: List[Path], verification_photo: Path, tolerance: float = 0.6) -> Dict[str, Any]:
@@ -40,6 +41,17 @@ def verify_profile(profile_photos: List[Path], verification_photo: Path, toleran
         'matches': [],
         'concerns': []
     }
+
+    if face_recognition is None:
+        results['error'] = (
+            'face-recognition is not installed. '
+            'Run: pip install -r requirements.txt'
+        )
+        return results
+
+    if not profile_photos:
+        results['error'] = 'At least one profile photo is required'
+        return results
     
     try:
         # Load verification photo and get face encoding
@@ -53,22 +65,25 @@ def verify_profile(profile_photos: List[Path], verification_photo: Path, toleran
         verif_encoding = verif_encodings[0]  # Use first face
         
         # Get demographics from verification photo
-        try:
-            verif_demo = DeepFace.analyze(
-                img_path=str(verification_photo),
-                actions=['age', 'gender', 'race'],
-                enforce_detection=False,
-                detector_backend='opencv'
-            )
-            if isinstance(verif_demo, list):
-                verif_demo = verif_demo[0]
-            
-            results['verification_demographics'] = {
-                'age': verif_demo.get('age'),
-                'gender': verif_demo.get('dominant_gender'),
-                'race': verif_demo.get('dominant_race')
-            }
-        except:
+        if DeepFace is not None:
+            try:
+                verif_demo = DeepFace.analyze(
+                    img_path=str(verification_photo),
+                    actions=['age', 'gender', 'race'],
+                    enforce_detection=False,
+                    detector_backend='opencv'
+                )
+                if isinstance(verif_demo, list):
+                    verif_demo = verif_demo[0]
+
+                results['verification_demographics'] = {
+                    'age': verif_demo.get('age'),
+                    'gender': verif_demo.get('dominant_gender'),
+                    'race': verif_demo.get('dominant_race')
+                }
+            except Exception:
+                results['verification_demographics'] = None
+        else:
             results['verification_demographics'] = None
         
         # Check each profile photo
@@ -98,39 +113,50 @@ def verify_profile(profile_photos: List[Path], verification_photo: Path, toleran
                         matches_found.append(profile_result)
                 
                 # Get demographics
-                try:
-                    profile_demo = DeepFace.analyze(
-                        img_path=str(profile_path),
-                        actions=['age', 'gender', 'race'],
-                        enforce_detection=False,
-                        detector_backend='opencv'
-                    )
-                    if isinstance(profile_demo, list):
-                        profile_demo = profile_demo[0]
-                    
-                    profile_result['demographics'] = {
-                        'age': profile_demo.get('age'),
-                        'gender': profile_demo.get('dominant_gender'),
-                        'race': profile_demo.get('dominant_race')
-                    }
-                    
-                    # Check for demographic discrepancies
-                    if results['verification_demographics']:
-                        verif_age = results['verification_demographics']['age']
-                        profile_age = profile_result['demographics']['age']
-                        age_diff = abs(verif_age - profile_age)
-                        
-                        if age_diff > 10:
-                            results['concerns'].append(
-                                f"Photo {idx}: Significant age difference ({age_diff} years)"
-                            )
-                        
-                        if results['verification_demographics']['gender'] != profile_result['demographics']['gender']:
-                            results['concerns'].append(
-                                f"Photo {idx}: Gender mismatch"
-                            )
-                
-                except:
+                if DeepFace is not None:
+                    try:
+                        profile_demo = DeepFace.analyze(
+                            img_path=str(profile_path),
+                            actions=['age', 'gender', 'race'],
+                            enforce_detection=False,
+                            detector_backend='opencv'
+                        )
+                        if isinstance(profile_demo, list):
+                            profile_demo = profile_demo[0]
+
+                        profile_result['demographics'] = {
+                            'age': profile_demo.get('age'),
+                            'gender': profile_demo.get('dominant_gender'),
+                            'race': profile_demo.get('dominant_race')
+                        }
+
+                        # Check for demographic discrepancies when both estimates
+                        # are present. DeepFace can legitimately return null values.
+                        if results['verification_demographics']:
+                            verif_age = results['verification_demographics']['age']
+                            profile_age = profile_result['demographics']['age']
+                            if verif_age is not None and profile_age is not None:
+                                age_diff = abs(verif_age - profile_age)
+
+                                if age_diff > 10:
+                                    results['concerns'].append(
+                                        f"Photo {idx}: Significant age difference ({age_diff} years)"
+                                    )
+
+                            verification_gender = results['verification_demographics']['gender']
+                            profile_gender = profile_result['demographics']['gender']
+                            if (
+                                verification_gender is not None
+                                and profile_gender is not None
+                                and verification_gender != profile_gender
+                            ):
+                                results['concerns'].append(
+                                    f"Photo {idx}: Gender mismatch"
+                                )
+
+                    except Exception:
+                        profile_result['demographics'] = None
+                else:
                     profile_result['demographics'] = None
                 
             except Exception as e:
@@ -243,7 +269,8 @@ Examples:
             
             if match.get('distance') is not None:
                 print(f"  Face Distance: {match['distance']:.4f}")
-                print(f"  Confidence: {(1 - match['distance']):.2%}")
+                confidence = max(0.0, min(1.0, 1 - match['distance']))
+                print(f"  Confidence: {confidence:.2%}")
             
             if match.get('demographics'):
                 demo = match['demographics']

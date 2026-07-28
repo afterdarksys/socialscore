@@ -10,12 +10,8 @@ from pathlib import Path
 
 try:
     import face_recognition
-    import numpy as np
-    from PIL import Image
 except ImportError:
-    print("Error: Required libraries not installed.", file=sys.stderr)
-    print("Run: pip install -r requirements.txt", file=sys.stderr)
-    sys.exit(1)
+    face_recognition = None
 
 
 def compare_faces(image1_path: Path, image2_path: Path, tolerance: float = 0.6):
@@ -35,6 +31,13 @@ def compare_faces(image1_path: Path, image2_path: Path, tolerance: float = 0.6):
         'image2': str(image2_path),
         'tolerance': tolerance
     }
+
+    if face_recognition is None:
+        results['error'] = (
+            'face-recognition is not installed. '
+            'Run: pip install -r requirements.txt'
+        )
+        return results
     
     try:
         # Load images
@@ -69,7 +72,9 @@ def compare_faces(image1_path: Path, image2_path: Path, tolerance: float = 0.6):
                     'face2_id': j,
                     'distance': float(distance),
                     'is_match': bool(is_match),
-                    'confidence': float(1 - distance)  # Convert distance to confidence
+                    # This is a display-oriented similarity, not a calibrated
+                    # probability. Keep it within a meaningful percentage range.
+                    'confidence': float(max(0.0, min(1.0, 1 - distance)))
                 })
         
         results['matches'] = matches

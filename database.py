@@ -24,6 +24,7 @@ class SocialScoreDatabase:
         """Initialize database schema"""
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute('PRAGMA foreign_keys = ON')
         
         cursor = self.conn.cursor()
         
@@ -107,13 +108,21 @@ class SocialScoreDatabase:
         face_encoding_json = json.dumps(person.primary_face_encoding) if person.primary_face_encoding else None
         
         cursor.execute('''
-            INSERT OR REPLACE INTO persons 
+            INSERT INTO persons
             (person_id, face_encoding_hash, face_encoding_json, estimated_age, 
              estimated_gender, social_score, last_score_update, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(person_id) DO UPDATE SET
+                face_encoding_hash = excluded.face_encoding_hash,
+                face_encoding_json = excluded.face_encoding_json,
+                estimated_age = excluded.estimated_age,
+                estimated_gender = excluded.estimated_gender,
+                social_score = excluded.social_score,
+                last_score_update = excluded.last_score_update,
+                updated_at = CURRENT_TIMESTAMP
         ''', (
             person.person_id,
-            person.face_encoding_hash,
+            person.face_encoding_hash or None,
             face_encoding_json,
             person.estimated_age,
             person.estimated_gender,
@@ -129,10 +138,20 @@ class SocialScoreDatabase:
         cursor = self.conn.cursor()
         
         cursor.execute('''
-            INSERT OR REPLACE INTO social_profiles
+            INSERT INTO social_profiles
             (person_id, platform, profile_url, username, display_name, profile_photo_url,
              verified, follower_count, following_count, post_count, account_created, last_active)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(person_id, platform, username) DO UPDATE SET
+                profile_url = excluded.profile_url,
+                display_name = excluded.display_name,
+                profile_photo_url = excluded.profile_photo_url,
+                verified = excluded.verified,
+                follower_count = excluded.follower_count,
+                following_count = excluded.following_count,
+                post_count = excluded.post_count,
+                account_created = excluded.account_created,
+                last_active = excluded.last_active
         ''', (
             person_id, profile.platform, profile.profile_url, profile.username,
             profile.display_name, profile.profile_photo_url, profile.verified,
@@ -291,7 +310,7 @@ class SocialScoreDatabase:
             estimated_age=row['estimated_age'],
             estimated_gender=row['estimated_gender'],
             social_score=row['social_score'],
-            last_score_update=row['last_score_update']
+            last_score_update=self._parse_datetime(row['last_score_update'])
         )
         
         if row['face_encoding_json']:
@@ -311,8 +330,8 @@ class SocialScoreDatabase:
                 follower_count=profile_row['follower_count'],
                 following_count=profile_row['following_count'],
                 post_count=profile_row['post_count'],
-                account_created=profile_row['account_created'],
-                last_active=profile_row['last_active']
+                account_created=self._parse_datetime(profile_row['account_created']),
+                last_active=self._parse_datetime(profile_row['last_active'])
             ))
         
         # Load behaviors
@@ -321,7 +340,7 @@ class SocialScoreDatabase:
             person.behaviors.append(BehaviorRecord(
                 behavior_type=BehaviorType(behavior_row['behavior_type']),
                 platform=behavior_row['platform'],
-                timestamp=behavior_row['timestamp'],
+                timestamp=self._parse_datetime(behavior_row['timestamp']),
                 evidence_url=behavior_row['evidence_url'],
                 description=behavior_row['description'],
                 severity=behavior_row['severity'],
@@ -333,6 +352,16 @@ class SocialScoreDatabase:
         person.tags = [row['tag'] for row in cursor.fetchall()]
         
         return person
+
+    @staticmethod
+    def _parse_datetime(value):
+        """Convert SQLite timestamp text back to datetime objects."""
+        if value is None or isinstance(value, datetime):
+            return value
+        try:
+            return datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            return value
     
     def close(self):
         """Close database connection"""
@@ -342,7 +371,9 @@ class SocialScoreDatabase:
 
 # Example usage
 if __name__ == "__main__":
-    db = SocialScoreDatabase("test_socialscore.db")
+    # Keep the example self-contained and avoid leaving a database artifact in
+    # the caller's working directory.
+    db = SocialScoreDatabase(":memory:")
     
     # Create test person
     person = PersonIdentity(
