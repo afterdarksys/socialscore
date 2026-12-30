@@ -17,3 +17,9 @@ To enhance we could add a feature to --search --city --state --country --zip -- 
 
 Tools audience is: PI,Law enforcement, governments, security
 
+
+Review saved posts locally
+--------------------------
+
+Run python3 posts.py posts.example.csv to try a fictional case.
+See USAGE.md for search, scoring and draft report instructions.
